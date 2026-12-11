@@ -1,0 +1,10 @@
+# cu-broker configuration. Copy to ~/.config/muse-cua/broker.toml
+[broker]
+bind = "127.0.0.1"          # loopback by default; reach it via SSH forward / tunnel
+port = 8779
+token_file = "~/.config/muse-cua/token"   # one line, shared secret. Or: token = "..."
+journal = "~/.local/state/muse-cua/journal.jsonl"
+
+[capture]
+jpeg_quality = 82
+fresh_ms = 120              # screenshot waits for a frame at most this old

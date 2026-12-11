@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""cu — client for cu-broker (muse-cua).
+
+Dependency-free (Python 3 stdlib only). Talks the framed-JSON protocol
+described in PROTOCOL.md to a cu-broker daemon.
+
+Configuration (environment):
+  CU_BROKER_HOST   default 127.0.0.1
+  CU_BROKER_PORT   default 8779
+  CU_TOKEN         bearer token (or CU_TOKEN_FILE, default
+                   ~/.config/muse-cua/token if it exists)
+  CU_CLIENT        client id sent at auth (default: <user>@<host>)
+
+Examples:
+  cu status
+  cu shot HDMI-A-1 -o screen.jpg
+  cu click HDMI-A-1 640 360
+  cu type HEADLESS-3 'echo hello' --focus
+  cu key HEADLESS-3 ctrl+l
+  cu scroll HDMI-A-1 640 360 --dy -5
+  cu batch ops.json
+"""
+import argparse
+import json
+import os
+import socket
+import struct
+import sys
+
+
+def _read_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("broker closed the connection")
+        buf += chunk
+    return buf
+
+
+class Broker:
+    def __init__(self, host, port, token, client):
+        self.sock = socket.create_connection((host, port), timeout=30)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self._id = 0
+        self.client = client
+        if token is not None:
+            resp, _ = self._roundtrip({"op": "auth", "token": token, "client": client})
+            if not resp.get("ok"):
+                raise SystemExit("auth failed: %s" % json.dumps(resp.get("error")))
+
+    def _roundtrip(self, req):
+        self._id += 1
+        req = dict(req)
+        req.setdefault("id", self._id)
+        payload = json.dumps(req).encode()
+        self.sock.sendall(struct.pack(">I", len(payload)) + payload + struct.pack(">I", 0))
+        return self._read_response()
+
+    def _read_response(self):
+        (jlen,) = struct.unpack(">I", _read_exact(self.sock, 4))
+        resp = json.loads(_read_exact(self.sock, jlen))
+        (blen,) = struct.unpack(">I", _read_exact(self.sock, 4))
+        bin_data = _read_exact(self.sock, blen) if blen else b""
+        return resp, bin_data
+
+    def call(self, op, **params):
+        req = {"op": op}
+        req.update(params)
+        return self._roundtrip(req)
+
+    def pipeline(self, reqs):
+        """Send all requests first, then read the responses in order.
+
+        The broker processes one connection's requests sequentially, so this
+        is safe for scripted sequences and collapses N transport round trips
+        into one. Returns a list of (resp, bin) in request order.
+        """
+        for req in reqs:
+            self._id += 1
+            req = dict(req)
+            req.setdefault("id", self._id)
+            payload = json.dumps(req).encode()
+            self.sock.sendall(struct.pack(">I", len(payload)) + payload + struct.pack(">I", 0))
+        return [self._read_response() for _ in reqs]
+
+
+def default_token():
+    tok = os.environ.get("CU_TOKEN")
+    if tok:
+        return tok
+    path = os.environ.get("CU_TOKEN_FILE") or os.path.expanduser("~/.config/muse-cua/token")
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def connect():
+    host = os.environ.get("CU_BROKER_HOST", "127.0.0.1")
+    port = int(os.environ.get("CU_BROKER_PORT", "8779"))
+    client = os.environ.get("CU_CLIENT") or "%s@%s" % (
+        os.environ.get("USER", "agent"),
+        socket.gethostname(),
+    )
+    return Broker(host, port, default_token(), client)
+
+
+def fail(resp):
+    print(json.dumps(resp.get("error", resp), ensure_ascii=False), file=sys.stderr)
+    return 2
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="cu", description="Drive a cu-broker daemon.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("ping")
+    sub.add_parser("status")
+
+    p = sub.add_parser("shot")
+    p.add_argument("output")
+    p.add_argument("-o", "--out", default=None, help="file path, or - for stdout")
+
+    for name in ("click", "move", "button"):
+        p = sub.add_parser(name)
+        p.add_argument("output")
+        p.add_argument("x", type=float)
+        p.add_argument("y", type=float)
+        if name != "move":
+            p.add_argument("--button", default="left", choices=["left", "right", "middle"])
+        if name == "click":
+            p.add_argument("--double", action="store_true")
+        if name == "button":
+            p.add_argument("--down", action="store_true")
+            p.add_argument("--up", action="store_true")
+
+    p = sub.add_parser("scroll")
+    p.add_argument("output")
+    p.add_argument("x", type=float)
+    p.add_argument("y", type=float)
+    p.add_argument("--dx", type=float, default=0.0)
+    p.add_argument("--dy", type=float, default=0.0)
+
+    p = sub.add_parser("key")
+    p.add_argument("output")
+    p.add_argument("key", help="chord, e.g. enter, ctrl+l, alt+Tab, F5")
+    p.add_argument("--focus", action="store_true", help="focus the output first")
+
+    p = sub.add_parser("type")
+    p.add_argument("output")
+    p.add_argument("text")
+    p.add_argument("--focus", action="store_true", help="focus the output first")
+
+    p = sub.add_parser("acquire")
+    p.add_argument("output")
+    p.add_argument("--ttl-ms", type=int, default=60000)
+
+    p = sub.add_parser("release")
+    p.add_argument("output")
+
+    p = sub.add_parser("batch")
+    p.add_argument("file", help="JSON list of op objects")
+    p.add_argument("--outdir", default=".", help="where screenshot payloads are saved")
+    p.add_argument("--pipeline", action="store_true",
+                   help="send all requests first, then read responses (one transport round trip)")
+
+    args = ap.parse_args(argv)
+    b = connect()
+
+    if args.cmd == "ping":
+        resp, _ = b.call("ping")
+        print(json.dumps(resp.get("result"), ensure_ascii=False))
+        return 0 if resp.get("ok") else fail(resp)
+    if args.cmd == "status":
+        resp, _ = b.call("status")
+        if not resp.get("ok"):
+            return fail(resp)
+        print(json.dumps(resp["result"], indent=2, ensure_ascii=False))
+        return 0
+    if args.cmd == "shot":
+        resp, data = b.call("screenshot", output=args.output)
+        if not resp.get("ok"):
+            return fail(resp)
+        out = args.out or ("cu-shot-%s.jpg" % args.output)
+        if out == "-":
+            sys.stdout.buffer.write(data)
+        else:
+            with open(out, "wb") as f:
+                f.write(data)
+            r = resp["result"]
+            print("%s: %sx%s jpeg %d bytes -> %s" % (r["output"], r["width"], r["height"], len(data), out))
+        return 0
+    if args.cmd in ("click", "move", "button", "scroll"):
+        params = {"output": args.output, "x": args.x, "y": args.y}
+        if args.cmd in ("click", "button"):
+            params["button"] = args.button
+        if args.cmd == "click":
+            params["double"] = args.double
+        if args.cmd == "button":
+            params["down"] = not args.up
+        if args.cmd == "scroll":
+            params["dx"] = args.dx
+            params["dy"] = args.dy
+        resp, _ = b.call(args.cmd, **params)
+        if not resp.get("ok"):
+            return fail(resp)
+        print(json.dumps(resp["result"], ensure_ascii=False))
+        return 0
+    if args.cmd == "key":
+        resp, _ = b.call("key", output=args.output, key=args.key, focus=args.focus)
+        if not resp.get("ok"):
+            return fail(resp)
+        print(json.dumps(resp["result"], ensure_ascii=False))
+        return 0
+    if args.cmd == "type":
+        resp, _ = b.call("type", output=args.output, text=args.text, focus=args.focus)
+        if not resp.get("ok"):
+            return fail(resp)
+        print(json.dumps(resp["result"], ensure_ascii=False))
+        return 0
+    if args.cmd == "acquire":
+        resp, _ = b.call("acquire", output=args.output, ttl_ms=args.ttl_ms)
+        if not resp.get("ok"):
+            return fail(resp)
+        print(json.dumps(resp["result"], ensure_ascii=False))
+        return 0
+    if args.cmd == "release":
+        resp, _ = b.call("release", output=args.output)
+        if not resp.get("ok"):
+            return fail(resp)
+        print(json.dumps(resp["result"], ensure_ascii=False))
+        return 0
+    if args.cmd == "batch":
+        with open(args.file) as f:
+            ops = json.load(f)
+        os.makedirs(args.outdir, exist_ok=True)
+        rc = 0
+        if args.pipeline:
+            results = b.pipeline([opreq for opreq in ops if "op" in opreq])
+            it = iter(results)
+            pairs = []
+            for opreq in ops:
+                if "op" in opreq:
+                    pairs.append((opreq, next(it)))
+                else:
+                    pairs.append((opreq, ({"ok": False, "error": {"code": "BAD_REQUEST", "message": "missing op"}}, b"")))
+        else:
+            pairs = []
+            for opreq in ops:
+                if "op" in opreq:
+                    pairs.append((opreq, b.call(**opreq)))
+                else:
+                    pairs.append((opreq, ({"ok": False, "error": {"code": "BAD_REQUEST", "message": "missing op"}}, b"")))
+        for i, (opreq, (resp, data)) in enumerate(pairs):
+            status = "ok" if resp.get("ok") else "ERR %s" % resp.get("error", {}).get("code")
+            extra = ""
+            if data:
+                path = os.path.join(args.outdir, "batch-%02d-%s.jpg" % (i, opreq.get("op")))
+                with open(path, "wb") as f:
+                    f.write(data)
+                extra = " -> %s (%d bytes)" % (path, len(data))
+            print("[%d] %s %s%s" % (i, opreq.get("op"), status, extra))
+            if not resp.get("ok"):
+                print("    %s" % json.dumps(resp.get("error"), ensure_ascii=False))
+                rc = 2
+        return rc
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

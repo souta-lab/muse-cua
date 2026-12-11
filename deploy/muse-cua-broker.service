@@ -1,0 +1,16 @@
+[Unit]
+Description=muse-cua broker (computer-use daemon for Wayland/sway)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+# Adjust these two to your session: the unit needs the session's runtime dir
+# and Wayland display so the broker can find sway and the compositor.
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=WAYLAND_DISPLAY=wayland-1
+ExecStart=%h/.local/bin/cu-broker --config %h/.config/muse-cua/broker.toml
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
