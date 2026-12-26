@@ -2,8 +2,8 @@
 
 A computer-use agent (CUA) for **Muse on Wayland/sway**: a small resident
 broker daemon runs on the desktop machine and is the only process that talks
-to the compositor. Agents drive it through a declarative TCP API —
-`screenshot`, `click`, `type`, `key`, `scroll` — always naming the target
+to the compositor. Agents drive it through a declarative TCP API
+(`screenshot`, `click`, `type`, `key`, `scroll`), always naming the target
 **output** (e.g. `HDMI-A-1`), with coordinates in that output's local space.
 
 Built for multi-agent setups: many clients can be connected at once,
@@ -23,21 +23,21 @@ muse-cua instead:
   screenshot round trip (broker-side latency: ~0–2 ms per input op,
   ~40 ms per screenshot),
 - **names outputs**: ops addressed to a missing output fail with
-  `OUTPUT_NOT_FOUND` — input is never silently delivered to another screen,
+  `OUTPUT_NOT_FOUND`; input is never silently delivered to another screen,
 - validates keyboard focus per output and reports the **actual target
-  window** (`app_id`, title, id) in every input ack — no silent no-ops,
+  window** (`app_id`, title, id) in every input ack: no silent no-ops,
 - serializes input so concurrent clients queue instead of colliding, and
 - journals every op (client, output, target window, latency) as JSONL.
 
 ## Components
 
-- `broker/` — `cu-broker`, a Rust daemon. Talks to sway over IPC and to the
+- `broker/`: `cu-broker`, a Rust daemon. Talks to sway over IPC and to the
   compositor over Wayland (wlr-screencopy, wlr-virtual-pointer,
   virtual-keyboard; the keyboard keymap model is built with xkbcommon).
-- `client/cu` — a dependency-free Python 3 (stdlib only) CLI client.
-- `deploy/` — example config + a systemd user service template.
-- `PROTOCOL.md` — the wire protocol and API reference.
-- `DESIGN.md` — design notes.
+- `client/cu`: a dependency-free Python 3 (stdlib only) CLI client.
+- `deploy/`: example config + a systemd user service template.
+- `PROTOCOL.md`: the wire protocol and API reference.
+- `DESIGN.md`: design notes.
 
 ## Install
 
@@ -59,7 +59,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now muse-cua-broker.service
 ```
 
-Edit `broker.toml` to taste. The default binds `127.0.0.1:8779` — reach it
+Edit `broker.toml` to taste. The default binds `127.0.0.1:8779`; reach it
 from the agent machine through an SSH tunnel/forward rather than exposing
 it on a network.
 
@@ -90,7 +90,7 @@ Keyboard ops act on the focused window of the named output. If focus is
 elsewhere they fail with `NOT_FOCUSED`; pass `--focus` to have the broker
 focus the output first (a deliberate, journaled action). Every character of
 a `type` text must exist in the broker's keymap, or the op fails with
-`UNMAPPABLE_CHAR` and types nothing — partial, garbled input is worse than
+`UNMAPPABLE_CHAR` and types nothing; partial, garbled input is worse than
 a loud error.
 
 ## Configuration
@@ -109,7 +109,7 @@ jpeg_quality = 82
 fresh_ms = 120
 ```
 
-Outputs are discovered dynamically from the compositor — names like
+Outputs are discovered dynamically from the compositor, with names like
 `HDMI-A-1` (a physical monitor) or `HEADLESS-1` (a headless output) work
 the same; nothing about the local setup is baked into the code.
 
