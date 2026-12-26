@@ -1,4 +1,4 @@
-# muse-cua — design
+# muse-cua: design
 
 A computer-use agent (CUA) for Muse on Wayland / sway. One resident broker
 daemon on the desktop host owns the compositor; any number of agent clients
@@ -14,7 +14,7 @@ structural defects, all reproduced by measurement on 2026-12-12:
    outputs) was out of scope by construction.
 2. **Hard refusal under concurrency.** The executor serialized everything
    behind one lock plus a session marker: a second simultaneous client got
-   `executor busy` and was refused outright — no queue.
+   `executor busy` and was refused outright, no queue.
 3. **Silent input failure.** `type`/`key`/`click` returned `ok` while the
    keystrokes never landed (the target window held no keyboard focus on the
    proxy seat, and the design forbade any focus primitive, so the state was
@@ -47,7 +47,7 @@ structural defects, all reproduced by measurement on 2026-12-12:
 - **Outputs are addressed by name** (`HDMI-A-1`, `HEADLESS-3`, …), resolved
   against the live sway output tree at op time. Coordinates in ops are
   **output-local pixels**. An op naming a non-existent output fails with
-  `OUTPUT_NOT_FOUND` and performs no input — never a silent fallback to
+  `OUTPUT_NOT_FOUND` and performs no input, never a silent fallback to
   another output.
 - **Input is serialized per output, parallel across outputs.** Each output
   has its own queue and its own virtual pointer, so two clients driving two
@@ -90,9 +90,9 @@ structural defects, all reproduced by measurement on 2026-12-12:
 
 ## Components
 
-- `broker/` — Rust daemon (`cu-broker`): config (TOML), sway IPC client,
+- `broker/`: Rust daemon (`cu-broker`): config (TOML), sway IPC client,
   Wayland engine (screencopy / virtual pointer / virtual keyboard via
   xkbcommon), per-output queues + leases, TCP server, journal.
-- `client/cu` — dependency-free Python 3 client (stdlib only): one-shot
+- `client/cu`: dependency-free Python 3 client (stdlib only): one-shot
   ops, `batch` (many ops over one connection), and `repl`.
-- `deploy/` — systemd user unit template + example configs.
+- `deploy/`: systemd user unit template + example configs.
